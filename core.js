@@ -66,13 +66,33 @@ export function cleanReply(text) {
     return s.trim();
 }
 
+// 모델이 쓴 역주. 내 프리셋이 (역주: …), (… ― 옮긴이)처럼 쓰게 해도 알아봄
+const NOTE_WORD = '(?:역주|역자\\s?주|옮긴이\\s?주)';
+const NOTE_RE = new RegExp([
+    `\\[\\[\\s*${NOTE_WORD}\\s*[:：]\\s*([\\s\\S]*?)\\]\\]`,
+    `[(（\\[]\\s*${NOTE_WORD}\\s*[:：]\\s*([^()（）\\[\\]\\n]*(?:\\([^()\\n]*\\)[^()（）\\[\\]\\n]*)*)[)）\\]]`,
+    '[(（]([^()（）\\n]+?)\\s*[-–—―]+\\s*(?:옮긴이|역자|역주)(?:\\s?주)?\\s*[)）]',
+].join('|'), 'g');
+const NOTE_HTML = /<small class=tt-fn>\(([\s\S]*?) ― 옮긴이\)<\/small>/g;
+
+/** 역주를 작은 글씨 태그로 바꿈 (show가 false면 지움) */
+export function formatNotes(text, show = true) {
+    return text.replace(NOTE_RE, (_, a, b, c) => {
+        const note = String(a ?? b ?? c ?? '').replace(/["“”]/g, "'").replace(/[<>*_`~|]/g, '').replace(/\s+/g, ' ').trim().replace(/\.$/, '');
+        return show && note ? `<small class=tt-fn>(${note} ― 옮긴이)</small>` : '';
+    });
+}
+
+/** 참고용으로 다시 보낼 때는 모델이 쓰는 형식으로 되돌림 */
+export const unformatNotes = (text) => text.replace(NOTE_HTML, '[[역주: $1]]');
+
 /** 프리셋에 그 방향 칸이 비어 있으면 기본 프롬프트를 씀 */
 export function presetPrompt(preset, dir) {
     return String(preset?.prompts?.[dir] ?? '').trim() || DEFAULT_PROMPTS[dir];
 }
 
-export function buildMessages({ text, dir, preset, previous, speaker, hasMarks, subst }) {
-    const system = `${subst(presetPrompt(preset, dir))}\n\n${formatRules(DIRS[dir].to, hasMarks)}`;
+export function buildMessages({ text, dir, preset, previous, speaker, hasMarks, notes, subst }) {
+    const system = `${subst(presetPrompt(preset, dir))}\n\n${formatRules(DIRS[dir].to, hasMarks, notes)}`;
     let user = '';
     if (previous?.length) {
         user += `<previous>\n${previous.join('\n\n')}\n</previous>\n(위는 말투·호칭·이름 표기를 맞추기 위한 앞 장면이다. 번역하지 않는다.)\n\n`;

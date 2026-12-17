@@ -1,8 +1,8 @@
 // 톡 번역 — 실리태번 번역 확장
 import { DIRS, DEFAULT_PROMPTS } from './prompts.js';
-import { detectLang, hash, parseTags, protect, restore, cleanReply, buildMessages, normalizeUrl, callApi, fetchModels } from './core.js';
+import { detectLang, hash, parseTags, protect, restore, cleanReply, formatNotes, unformatNotes, buildMessages, normalizeUrl, callApi, fetchModels } from './core.js';
 
-const VERSION = '1.0.2';
+const VERSION = '1.1.0';
 const KEY = 'tok_translate';
 const X = 'tokTr'; // message.extra 안에 번역을 두는 자리: { h: 본문 해시, t: 다른 언어판, d: 방향, v: 'o'면 원문 보는 중 }
 const ctx = () => SillyTavern.getContext();
@@ -13,6 +13,7 @@ const DEFAULTS = {
     autoOut: false,
     outLang: 'auto',
     view: 'tap',
+    notes: true,
     api: { url: '', key: '', model: '', temperature: '', maxTokens: '', stream: true },
     previous: 2,
     keepTags: 'UpdateVariable, StatusPlaceHolderImpl, think, thinking',
@@ -136,19 +137,19 @@ function previousLines(before, target) {
         const m = chat[i];
         if (!m?.mes || m.is_system) continue;
         const tr = validTr(m);
-        let text = target === 'ko' && tr && detectLang(tr.t) === 'ko' ? tr.t : bodyOf(m);
+        let text = target === 'ko' && tr && detectLang(tr.t) === 'ko' ? unformatNotes(tr.t) : bodyOf(m);
         text = protect(text, parseTags(S.keepTags)).text.replace(/⟦\d+⟧/g, '').trim();
         if (text) lines.unshift(`${m.name}: ${text.length > 1500 ? `…${text.slice(-1500)}` : text}`);
     }
     return lines;
 }
 
-async function translateText(text, dir, { before = ctx().chat.length, speaker = '', signal } = {}) {
+async function translateText(text, dir, { before = ctx().chat.length, speaker = '', signal, notes = false } = {}) {
     const { text: src, kept } = protect(text, parseTags(S.keepTags));
     if (!detectLang(src)) return text;
     const c = ctx();
     const messages = buildMessages({
-        text: src.trim(), dir, speaker, preset: currentPreset(), hasMarks: kept.length > 0,
+        text: src.trim(), dir, speaker, preset: currentPreset(), hasMarks: kept.length > 0, notes: notes && S.notes,
         previous: previousLines(before, DIRS[dir].target),
         subst: (s) => c.substituteParams(s),
     });
@@ -156,7 +157,7 @@ async function translateText(text, dir, { before = ctx().chat.length, speaker = 
     const out = cleanReply(reply);
     if (!out) throw new Error(/content_filter|safety/i.test(finish) ? 'API가 내용 때문에 답을 막았어요' : finish === 'length' ? '최대 토큰이 모자라 답이 비었어요. 숫자를 올리거나 비워 주세요' : 'API가 빈 답을 보냈어요');
     if (finish === 'length') toast('warning', '번역이 중간에 잘렸어요. 설정에서 최대 토큰을 올려 주세요.');
-    return restore(out, kept);
+    return restore(formatNotes(out, notes), kept);
 }
 
 function needApi() {
@@ -180,7 +181,7 @@ async function translateShown(id, dir) {
     paint(id);
     const body = bodyOf(m), h = hash(body), swipe = m.swipe_id;
     try {
-        const t = await translateText(body, dir, { before: id, speaker: m.name, signal: ac.signal });
+        const t = await translateText(body, dir, { before: id, speaker: m.name, signal: ac.signal, notes: DIRS[dir].target === 'ko' });
         if (ac.signal.aborted) return false;
         const tr = { h, t, d: dir };
         if (bodyHash(m) === h) {
@@ -434,6 +435,7 @@ const PANEL = `
    <div class="tt-row"><span class="tt-l">보기</span>
     <select class="text_pole" data-k="view"><option value="tap">터치해서 원문 ↔ 번역</option><option value="only">번역본만</option><option value="both">원문과 번역 같이</option></select></div>
    <div class="tt-note" id="tt_view_note"></div>
+   <label class="checkbox_label"><input type="checkbox" data-k="notes"><span>한국어 번역에 역주 달기</span></label>
 
    <div class="tt-h">API (OpenAI 호환)</div>
    <div class="tt-row"><span class="tt-l">주소</span><input class="text_pole" type="url" data-a="url" placeholder="https://.../v1" autocomplete="off" autocapitalize="off" spellcheck="false"></div>
