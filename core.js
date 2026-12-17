@@ -71,13 +71,78 @@ const NOTE_WORD = '(?:역주|역자\\s?주|옮긴이\\s?주)';
 const NOTE_RE = new RegExp([
     `\\[\\[\\s*${NOTE_WORD}\\s*[:：]\\s*([\\s\\S]*?)\\]\\]`,
     `[(（\\[]\\s*${NOTE_WORD}\\s*[:：]\\s*([^()（）\\[\\]\\n]*(?:\\([^()\\n]*\\)[^()（）\\[\\]\\n]*)*)[)）\\]]`,
-    '[(（]([^()（）\\n]+?)\\s*[-–—―]+\\s*(?:옮긴이|역자|역주)(?:\\s?주)?\\s*[)）]',
+    '(?<!tt-fn>)[(（]([^()（）\\n]+?)\\s*[-–—―]+\\s*(?:옮긴이|역자|역주)(?:\\s?주)?\\s*[)）]',
 ].join('|'), 'g');
 const NOTE_HTML = /<small class=tt-fn>\(([\s\S]*?) ― 옮긴이\)<\/small>/g;
 
+const SUP = '⁰¹²³⁴⁵⁶⁷⁸⁹';
+const toNum = (x) => [...x].map(c => SUP.includes(c) ? SUP.indexOf(c) : c).join('');
+const NOTE_HEAD = new RegExp(`^[\\s*_#>\\-–—―※\\[(<【〔]*(?:${NOTE_WORD}|각주|주석)[\\s*_\\])>】〕]*(?:[:：][\\s*_]*(.*)|)$`);
+// [1] 설명 / [^1]: 설명 / (1) 설명 / 1) 설명 / ¹ 설명
+const DEF = /^[\s*_>\-•]*(?:\[\^?(\d+)\]|\((\d+)\)|(\d+)\)|([⁰¹²³⁴-⁹]+)|<sup>\[?(\d+)[\])]?<\/sup>)[*_]*\s*[:：.]?\s*(\S.*)$/;
+const DEF_DOT = /^[\s*_>\-•]*(\d+)\.\s+(\S.*)$/;
+
+/** 본문에 [1]을 달고 "역주:" 목록을 따로 쓴 번역을 [[역주: …]] 형식으로 합침 */
+export function gatherNotes(text) {
+    const out = [];
+    let inList = false, fence = false;
+    // 그 번호가 달린 가장 가까운 앞자리에 설명을 넣음
+    const attach = (num, note) => {
+        const marks = new RegExp(`\\s?(?:\\[\\^?${num}\\]|<sup>\\[?${num}[\\])]?<\\/sup>|(?<=\\S)\\(${num}\\)|${[...num].map(d => SUP[d]).join('')}(?![${SUP}]))`, 'g');
+        for (let i = out.length - 1; i >= 0; i--) {
+            const hit = [...out[i].matchAll(marks)].pop();
+            if (!hit) continue;
+            out[i] = `${out[i].slice(0, hit.index)}[[역주: ${note}]]${out[i].slice(hit.index + hit[0].length)}`;
+            return true;
+        }
+        return false;
+    };
+    const attachLast = (note) => {
+        let i = out.length - 1;
+        while (i >= 0 && !out[i].trim()) i--;
+        if (i < 0) return false;
+        out[i] = `${out[i].trimEnd()}[[역주: ${note}]]`;
+        return true;
+    };
+    const takeDefs = (line) => {
+        let any = false;
+        for (const piece of line.split(/\s+(?=\[\^?\d+\]\s*\S)/)) {
+            const d = piece.match(DEF) ?? piece.match(DEF_DOT);
+            if (!d) return any;
+            const num = toNum(d.length > 3 ? d[1] ?? d[2] ?? d[3] ?? d[4] ?? d[5] : d[1]);
+            const note = d[d.length - 1].trim();
+            if (!attach(num, note) && !attachLast(note)) return any;
+            any = true;
+        }
+        return any;
+    };
+    for (const line of text.split('\n')) {
+        if (/^\s*```/.test(line)) { fence = !fence; inList = false; }
+        if (fence) { out.push(line); continue; }
+        const head = line.match(NOTE_HEAD);
+        if (head) {
+            // 목록 앞의 구분선은 같이 지움
+            let i = out.length - 1;
+            while (i >= 0 && !out[i].trim()) i--;
+            if (i >= 0 && /^\s*(?:[-*_]\s*){3,}$/.test(out[i])) out.length = i;
+            const rest = (head[1] ?? '').trim();
+            if (!rest || takeDefs(rest) || attachLast(rest)) { inList = true; continue; }
+        }
+        if (inList && !line.trim()) { out.push(line); continue; }
+        if (inList && takeDefs(line)) continue;
+        inList = false;
+        // 제목 없이 [1] 설명만 있는 줄은 앞에 같은 번호가 있을 때만 역주로 봄
+        const d = line.match(/^\s*\[\^?(\d+)\][:：]?\s*(\S.*)$/);
+        if (d && attach(d[1], d[2].trim())) { inList = true; continue; }
+        out.push(line);
+    }
+    const joined = out.join('\n');
+    return joined === text ? text : joined.replace(/\n{3,}/g, '\n\n').trimEnd();
+}
+
 /** 역주를 작은 글씨 태그로 바꿈 (show가 false면 지움) */
 export function formatNotes(text, show = true) {
-    return text.replace(NOTE_RE, (_, a, b, c) => {
+    return gatherNotes(text).replace(NOTE_RE, (_, a, b, c) => {
         const note = String(a ?? b ?? c ?? '').replace(/["“”]/g, "'").replace(/[<>*_`~|]/g, '').replace(/\s+/g, ' ').trim().replace(/\.$/, '');
         return show && note ? `<small class=tt-fn>(${note} ― 옮긴이)</small>` : '';
     });

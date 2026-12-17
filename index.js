@@ -2,7 +2,7 @@
 import { DIRS, DEFAULT_PROMPTS } from './prompts.js';
 import { detectLang, hash, parseTags, protect, restore, cleanReply, formatNotes, unformatNotes, buildMessages, normalizeUrl, callApi, fetchModels } from './core.js';
 
-const VERSION = '1.2.0';
+const VERSION = '1.2.1';
 const KEY = 'tok_translate';
 const X = 'tokTr'; // message.extra 안에 번역을 두는 자리: { h: 본문 해시, t: 다른 언어판, d: 방향, v: 'o'면 원문 보는 중 }
 const ctx = () => SillyTavern.getContext();
@@ -57,6 +57,7 @@ function applyView(m) {
     const before = m.extra.display_text;
     const tr = validTr(m);
     if (tr) {
+        if (!tr.out && DIRS[tr.d]?.target === 'ko') tr.t = formatNotes(tr.t); // 예전에 번역해 둔 것의 역주도 번호로
         const text = shownText(m, tr);
         if (text === null) delete m.extra.display_text; else m.extra.display_text = text;
     } else if (m.extra[X]) { // 본문이 바뀌어 낡은 번역
@@ -375,12 +376,15 @@ function openNote(mark) {
 
     const box = host.getBoundingClientRect(), text = textEl.getBoundingClientRect(), cs = getComputedStyle(textEl);
     const left = text.left + parseFloat(cs.paddingLeft);
+    pop.style.fontFamily = getComputedStyle(textEl.querySelector('p') ?? textEl).fontFamily;
     pop.style.left = `${left - box.left - host.clientLeft}px`;
     pop.style.width = `${text.right - parseFloat(cs.paddingRight) - left}px`;
 
     // 번호가 있는 줄의 위쪽에 붙이고, 가리는 줄은 반쪽이 아니라 통째로 가림
     const at = mark.getBoundingClientRect();
     const tops = lineTops(textEl);
+    const name = host.querySelector('.ch_name')?.getBoundingClientRect();
+    if (name?.height) tops.unshift(name.top); // 이름 줄도 한 줄로 침
     const line = tops.filter(t => t <= at.top + 4).pop() ?? at.top;
     const need = pop.offsetHeight;
     const snap = tops.filter(t => t <= line - need).pop();
