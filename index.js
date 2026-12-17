@@ -2,7 +2,7 @@
 import { DIRS, DEFAULT_PROMPTS } from './prompts.js';
 import { detectLang, hash, parseTags, protect, restore, cleanReply, formatNotes, unformatNotes, buildMessages, normalizeUrl, callApi, fetchModels } from './core.js';
 
-const VERSION = '1.1.0';
+const VERSION = '1.2.0';
 const KEY = 'tok_translate';
 const X = 'tokTr'; // message.extra 안에 번역을 두는 자리: { h: 본문 해시, t: 다른 언어판, d: 방향, v: 'o'면 원문 보는 중 }
 const ctx = () => SillyTavern.getContext();
@@ -81,6 +81,7 @@ function render(id) {
     const el = mesEl(id);
     const m = ctx().chat[id];
     if (!el || !m) return;
+    if (el.querySelector('.tt-pop')) closeNote();
     if (!el.querySelector('#curEditTextarea')) ctx().updateMessageBlock(id, m);
     paint(id);
 }
@@ -336,7 +337,71 @@ async function clearAll() {
 const NO_TAP = 'a,button,input,textarea,select,option,label,summary,video,audio,img,iframe,canvas,[onclick],[role="button"],[contenteditable="true"],.menu_button,.interactable,.code-copy';
 let down = null;
 
+function closeNote() {
+    const pop = document.querySelector('.tt-pop');
+    document.querySelectorAll('.tt-on-note').forEach(el => el.classList.remove('tt-on-note'));
+    pop?.parentElement.classList.remove('tt-host');
+    pop?.remove();
+    return !!pop;
+}
+
+/** 본문 글줄의 위쪽 위치들 (위에서 아래로) */
+function lineTops(textEl) {
+    const range = document.createRange();
+    const tops = [];
+    const walk = document.createTreeWalker(textEl, NodeFilter.SHOW_TEXT);
+    while (walk.nextNode()) {
+        const node = walk.currentNode;
+        if (!node.data.trim() || node.parentElement.closest('.custom-tt-fn')) continue;
+        const lh = parseFloat(getComputedStyle(node.parentElement).lineHeight) || 0;
+        range.selectNodeContents(node);
+        for (const r of range.getClientRects()) if (r.width) tops.push(r.top - Math.max(0, lh - r.height) / 2);
+    }
+    return tops.sort((a, b) => a - b).filter((t, i, a) => !i || t - a[i - 1] > 4);
+}
+
+/** 번호를 누르면 역주를 본문 폭에 맞춰 그 줄 바로 위에 띄움 */
+function openNote(mark) {
+    const textEl = mark.closest('.mes_text');
+    const host = textEl.closest('.mes_block') ?? textEl.parentElement;
+    const num = [...textEl.querySelectorAll('.custom-tt-fn')].indexOf(mark) + 1;
+    const pop = document.createElement('div');
+    pop.className = 'tt-pop';
+    pop.append(Object.assign(document.createElement('span'), { textContent: `${num})` }),
+        Object.assign(document.createElement('span'), { textContent: mark.textContent.replace(/^\(/, '').replace(/ ― 옮긴이\)$/, '') }));
+    host.classList.add('tt-host');
+    host.append(pop);
+    mark.classList.add('tt-on-note');
+
+    const box = host.getBoundingClientRect(), text = textEl.getBoundingClientRect(), cs = getComputedStyle(textEl);
+    const left = text.left + parseFloat(cs.paddingLeft);
+    pop.style.left = `${left - box.left - host.clientLeft}px`;
+    pop.style.width = `${text.right - parseFloat(cs.paddingRight) - left}px`;
+
+    // 번호가 있는 줄의 위쪽에 붙이고, 가리는 줄은 반쪽이 아니라 통째로 가림
+    const at = mark.getBoundingClientRect();
+    const tops = lineTops(textEl);
+    const line = tops.filter(t => t <= at.top + 4).pop() ?? at.top;
+    const need = pop.offsetHeight;
+    const snap = tops.filter(t => t <= line - need).pop();
+    let top = snap ?? line - need;
+    let height = line - top;
+    if (top < Math.max(0, document.getElementById('chat').getBoundingClientRect().top)) { // 화면 위로 넘치면 그 줄 바로 아래로
+        top = tops.find(t => t > line + 4) ?? at.bottom + 6;
+        height = (tops.find(t => t >= top + need) ?? top + need) - top;
+    }
+    pop.style.top = `${top - box.top - host.clientTop}px`;
+    // 문단 사이 빈칸까지 덮어 지나치게 커지지 않게
+    if (height <= need * 1.9) pop.style.height = `${height}px`;
+    else pop.style.top = `${line - need - box.top - host.clientTop}px`;
+}
+
 function onTap(e) {
+    const mark = e.target.closest?.('#chat .mes_text .custom-tt-fn');
+    const wasOpen = mark?.classList.contains('tt-on-note');
+    const closed = closeNote();
+    if (mark) { if (!wasOpen) openNote(mark); return; }
+    if (closed) return; // 열린 역주를 닫기만 함
     if (!S.enabled || S.view !== 'tap' || e.defaultPrevented || ctx().powerUserSettings?.click_to_edit) return;
     const textEl = e.target.closest?.('#chat .mes_text');
     if (!textEl || e.target.closest(NO_TAP) || textEl.querySelector('#curEditTextarea')) return;
@@ -411,6 +476,7 @@ function bindEvents() {
         else autoShown(id);
     });
     es.on(ev.CHAT_CHANGED, () => {
+        closeNote();
         jobs.forEach(ac => ac.abort());
         jobs.clear();
         if (bulk) bulk.stop = true;
