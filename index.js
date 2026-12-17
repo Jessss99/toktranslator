@@ -2,6 +2,7 @@
 import { DIRS, DEFAULT_PROMPTS } from './prompts.js';
 import { detectLang, hash, parseTags, protect, restore, cleanReply, buildMessages, normalizeUrl, callApi, fetchModels } from './core.js';
 
+const VERSION = '1.0.2';
 const KEY = 'tok_translate';
 const X = 'tokTr'; // message.extra 안에 번역을 두는 자리: { h: 본문 해시, t: 다른 언어판, d: 방향, v: 'o'면 원문 보는 중 }
 const ctx = () => SillyTavern.getContext();
@@ -423,7 +424,7 @@ function bindEvents() {
 const PANEL = `
 <div id="tok_translate" class="extension_container">
  <div class="inline-drawer">
-  <div class="inline-drawer-toggle inline-drawer-header"><b>톡 번역</b><div class="inline-drawer-icon fa-solid fa-circle-chevron-down down"></div></div>
+  <div class="inline-drawer-toggle inline-drawer-header"><b>톡 번역 <small class="tt-ver">${VERSION}</small></b><div class="inline-drawer-icon fa-solid fa-circle-chevron-down down"></div></div>
   <div class="inline-drawer-content">
    <label class="checkbox_label"><input type="checkbox" data-k="enabled"><span>사용하기</span></label>
    <label class="checkbox_label"><input type="checkbox" data-k="autoIn"><span>답장이 오면 한국어로 자동 번역</span></label>
@@ -451,6 +452,7 @@ const PANEL = `
     <div class="menu_button tt-i fa-solid fa-trash-can" id="tt_del" title="지우기"></div></div>
    <div class="tt-dirs">${Object.entries(DIRS).map(([k, d]) => `<div class="menu_button" data-dir="${k}">${d.label}</div>`).join('')}</div>
    <textarea class="text_pole" id="tt_prompt" rows="10"></textarea>
+   <div class="tt-btns"><div class="menu_button" id="tt_big">큰 창에서 고치기</div></div>
    <div class="tt-note" id="tt_prompt_note"></div>
 
    <div class="tt-h">세부</div>
@@ -538,13 +540,23 @@ function bindPanel() {
 
     $('#tt_preset').on('change', function () { S.preset = this.value; save(); showPreset(); });
     root.on('click', '[data-dir]', function () { editDir = this.dataset.dir; showPreset(); });
-    $('#tt_prompt').on('input', function () {
+    const setPrompt = (text) => {
         let p = currentPreset();
         const copied = p === BASE_PRESET;
         if (copied) p = addPreset(freeName('내 프리셋'), BASE_PRESET);
-        p.prompts[editDir] = this.value;
+        p.prompts[editDir] = text;
         save();
         if (copied) showPreset({ text: false });
+    };
+    $('#tt_prompt').on('input', function () { setPrompt(this.value); });
+    $('#tt_big').on('click', async () => {
+        const { callGenericPopup, POPUP_TYPE } = ctx();
+        const before = $('#tt_prompt').val();
+        const title = $('<div>').text(`${currentPreset().name} · ${DIRS[editDir].label}`);
+        const text = await callGenericPopup(title, POPUP_TYPE.INPUT, before, { rows: 12, wide: true, okButton: '저장', cancelButton: '취소' });
+        if (typeof text !== 'string' || text === before) return;
+        setPrompt(text);
+        showPreset();
     });
     const askName = (title, value) => ctx().callGenericPopup(title, ctx().POPUP_TYPE.INPUT, value, { okButton: '저장', cancelButton: '취소' });
     $('#tt_add').on('click', async () => {
@@ -600,4 +612,8 @@ jQuery(() => {
     document.addEventListener('pointerdown', () => { down = { at: Date.now() }; }, { capture: true, passive: true });
     document.addEventListener('click', onTap);
     refreshAll({ reset: true });
+    // zip으로 넣은 것과 링크로 설치한 것이 같이 있으면 옛 화면이 보일 수 있음
+    setTimeout(() => {
+        if (document.querySelectorAll('[id="tok_translate"]').length > 1) toast('warning', '톡 번역이 두 개 설치돼 있어요. 확장 관리에서 tok-translate를 지워 주세요.', { timeOut: 0, extendedTimeOut: 0 });
+    }, 3000);
 });
