@@ -28,7 +28,7 @@
 .mes_text { counter-reset: tt-fn; }
 .mes_text small.custom-tt-fn { font-size: 0; line-height: 0; counter-increment: tt-fn; position: relative; cursor: pointer; font-style: normal; font-weight: 400; -webkit-tap-highlight-color: transparent; }
 .mes_text small.custom-tt-fn::before { content: counter(tt-fn) ')'; font-size: calc(var(--mainFontSize) * 0.68); line-height: 0; position: relative; top: -0.5em; margin-left: 1px; color: var(--SmartThemeBodyColor); opacity: 0.65; }
-.mes_text small.custom-tt-fn::after { content: ''; position: absolute; inset: -20px -9px -8px; }
+.mes_text small.custom-tt-fn::after { content: ''; position: absolute; top: -20px; right: -9px; bottom: -8px; left: -9px; }
 .mes_text small.custom-tt-fn.tt-on-note::before { opacity: 1; color: var(--SmartThemeQuoteColor); }
 .tt-host { position: relative; overflow: visible !important; }
-.tt-pop { position: absolute; z-index: 5; box-sizing: border-box; display: grid; grid-template-columns: auto 1fr; column-gap: 5px; align-content: center; padding: 5px 0; font-size: calc(var(--mainFontSize) * 0.75); line-height: 1.45; color: var(--SmartThemeBodyColor); background-color: #1b1b1b; background-color: rgb(from var(--SmartThemeBlurTintColor) r g b / 1); border-top: 1px solid var(--SmartThemeBodyColor); border-bottom: 1px solid color-mix(in srgb, var(--SmartThemeBodyColor) 35%, transparent); word-break: keep-all; overflow-wrap: anywhere; }
+.tt-pop { position: absolute; z-index: 5; box-sizing: border-box; display: grid; grid-template-columns: auto 1fr; column-gap: 5px; align-content: center; padding: 5px 0; font-size: calc(var(--mainFontSize) * 0.75); line-height: 1.45; color: var(--SmartThemeBodyColor); border-top: 1px solid var(--SmartThemeBodyColor); border-bottom: 1px solid var(--SmartThemeBorderColor); word-break: keep-all; overflow-wrap: anywhere; }

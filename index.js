@@ -2,9 +2,10 @@
 import { DIRS, DEFAULT_PROMPTS } from './prompts.js';
 import { detectLang, hash, parseTags, protect, restore, cleanReply, formatNotes, unformatNotes, buildMessages, normalizeUrl, callApi, fetchModels } from './core.js';
 
-const VERSION = '1.2.1';
+const VERSION = '1.3.0';
 const KEY = 'tok_translate';
 const X = 'tokTr'; // message.extra 안에 번역을 두는 자리: { h: 본문 해시, t: 다른 언어판, d: 방향, v: 'o'면 원문 보는 중 }
+const FN = 'tokFn'; // 본편 답장의 역주만 바꿔 둔 표시 (본문 해시)
 const ctx = () => SillyTavern.getContext();
 
 const DEFAULTS = {
@@ -68,10 +69,33 @@ function applyView(m) {
     return before !== m.extra.display_text;
 }
 
+/**
+ * 이 확장이 번역하지 않은 글(본편 모델이 한국어로 쓴 답장, 다른 번역 확장)에 달린 역주도 번호로 바꿈.
+ * 본문은 그대로 두고 보이는 글만 바꿈. 바뀌었으면 true
+ */
+function foreignNotes(m) {
+    if (!S.enabled || !S.notes || !m?.mes || m.is_system || m.extra?.[X]) return false;
+    const own = m.extra?.[FN];
+    if (own && (own !== bodyHash(m) || !m.extra.display_text)) { // 본문이 바뀜
+        delete m.extra[FN];
+        delete m.extra.display_text;
+        return true;
+    }
+    const base = m.extra?.display_text ?? m.mes;
+    const { text, kept } = protect(base, parseTags(S.keepTags));
+    const noted = formatNotes(text);
+    if (noted === text || detectLang(text) !== 'ko') return false;
+    m.extra ??= {};
+    if (!m.extra.display_text) m.extra[FN] = bodyHash(m);
+    m.extra.display_text = restore(noted, kept);
+    syncSwipe(m);
+    return true;
+}
+
 function syncSwipe(m) {
     const extra = m.swipe_info?.[m.swipe_id]?.extra;
     if (!extra || typeof extra !== 'object') return;
-    for (const k of [X, 'display_text']) {
+    for (const k of [X, FN, 'display_text']) {
         if (m.extra[k] === undefined) delete extra[k]; else extra[k] = structuredClone(m.extra[k]);
     }
 }
@@ -188,6 +212,7 @@ async function translateShown(id, dir) {
         const tr = { h, t, d: dir };
         if (bodyHash(m) === h) {
             m.extra ??= {};
+            delete m.extra[FN];
             m.extra[X] = tr;
             applyView(m);
             const now = ctx().chat.indexOf(m);
@@ -361,6 +386,18 @@ function lineTops(textEl) {
     return tops.sort((a, b) => a - b).filter((t, i, a) => !i || t - a[i - 1] > 4);
 }
 
+/** 테마 색에서 투명도를 뺀 역주 창 색. 옛 안드로이드 웹뷰에서도 되게 CSS 대신 여기서 계산 */
+function paintNote(pop) {
+    const read = (el, prop) => (getComputedStyle(el)[prop].match(/[\d.]+/g) ?? []).map(Number);
+    const [r, g, b] = read(pop, 'color');
+    const light = (r * 3 + g * 6 + b) / 10 < 128; // 글자가 어두우면 밝은 테마
+    pop.style.backgroundColor = 'var(--SmartThemeBlurTintColor)';
+    const bg = read(pop, 'backgroundColor');
+    const ok = bg.length >= 3 && (bg[3] ?? 1) > 0.1 && ((bg[0] * 3 + bg[1] * 6 + bg[2]) / 10 > 128) === light;
+    pop.style.backgroundColor = ok ? `rgb(${bg.slice(0, 3).join(', ')})` : light ? '#f7f5f0' : '#1b1b1b';
+    pop.style.borderBottomColor = `rgba(${r}, ${g}, ${b}, 0.35)`;
+}
+
 /** 번호를 누르면 역주를 본문 폭에 맞춰 그 줄 바로 위에 띄움 */
 function openNote(mark) {
     const textEl = mark.closest('.mes_text');
@@ -372,6 +409,7 @@ function openNote(mark) {
         Object.assign(document.createElement('span'), { textContent: mark.textContent.replace(/^\(/, '').replace(/ ― 옮긴이\)$/, '') }));
     host.classList.add('tt-host');
     host.append(pop);
+    paintNote(pop);
     mark.classList.add('tt-on-note');
 
     const box = host.getBoundingClientRect(), text = textEl.getBoundingClientRect(), cs = getComputedStyle(textEl);
@@ -443,6 +481,30 @@ const pendingSwipe = (id) => {
     return !m || (Array.isArray(m.swipes) && m.swipe_id >= m.swipes.length) || mesEl(id)?.querySelector('.mes_text')?.textContent === '...';
 };
 
+/** 화면에 역주 글이 그대로 보이면 바꿈. 다른 확장이 나중에 넣은 번역도 잡으려고 화면을 지켜봄 */
+function sweepNotes() {
+    const { chat } = ctx();
+    const busy = !!document.body.dataset.generating;
+    document.querySelectorAll('#chat .mes[mesid]').forEach((el) => {
+        const id = Number(el.getAttribute('mesid'));
+        const text = el.querySelector('.mes_text');
+        if (!chat[id] || !text || (busy && id === chat.length - 1) || text.querySelector('#curEditTextarea')) return;
+        if (!/역주|역자\s?주|옮긴이|각주|주석|[[［【〔]\s*\d+\s*[\]］】〕]/.test(text.textContent)) return;
+        if (foreignNotes(chat[id])) render(id);
+    });
+}
+
+function watchChat() {
+    let timer = 0;
+    const later = () => { clearTimeout(timer); timer = setTimeout(sweepNotes, 400); };
+    new MutationObserver((list) => {
+        if (list.some(r => r.addedNodes.length && !r.target.closest?.('.tt-pop'))) later();
+    }).observe(document.getElementById('chat'), { childList: true, subtree: true });
+    const { eventSource: es, eventTypes: ev } = ctx();
+    for (const name of [ev.GENERATION_ENDED, ev.GENERATION_STOPPED, ev.CHAT_CHANGED]) if (name) es.on(name, later);
+    later();
+}
+
 function bindEvents() {
     const { eventSource: es, eventTypes: ev } = ctx();
     es.on(ev.CHARACTER_MESSAGE_RENDERED, (id) => {
@@ -487,6 +549,7 @@ function bindEvents() {
         refreshAll({ reset: true });
         showViewNote();
     });
+    watchChat();
     if (ev.MORE_MESSAGES_LOADED) es.on(ev.MORE_MESSAGES_LOADED, paintAll);
 }
 
