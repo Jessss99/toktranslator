@@ -467,7 +467,8 @@ function showViewNote() {
         ? '실리 설정의 「Click to Edit」이 켜져 있어서 터치 전환이 안 돼요. 끄면 돼요.' : '');
 }
 
-function showPreset() {
+/** text를 빼고 부르면 프롬프트 칸은 건드리지 않음 (한글 입력 중에 값을 다시 넣으면 글자가 깨짐) */
+function showPreset({ text = true } = {}) {
     const sel = $('#tt_preset').empty();
     for (const p of [BASE_PRESET, ...S.presets]) sel.append($('<option>').val(p.id).text(p.name));
     const p = currentPreset();
@@ -475,10 +476,23 @@ function showPreset() {
     const base = p === BASE_PRESET;
     $('#tt_ren, #tt_del').toggleClass('disabled', base);
     $('#tok_translate [data-dir]').each((_, el) => el.classList.toggle('tt-on', el.dataset.dir === editDir));
-    $('#tt_prompt').val(p.prompts[editDir] ?? '').prop('readonly', base);
+    if (text) $('#tt_prompt').val(p.prompts[editDir] ?? '');
     $('#tt_prompt_note').text(base
-        ? '기본 프리셋은 고칠 수 없어요. +를 누르면 복사해서 고칠 수 있어요.'
+        ? '여기서 바로 고치면 「내 프리셋」으로 따로 저장돼요. 기본 프롬프트는 그대로 남아요.'
         : '고치면 바로 저장돼요. 비워 두면 그 방향은 기본 프롬프트를 써요. {{char}}, {{user}}도 쓸 수 있어요.');
+}
+
+function freeName(name) {
+    let out = name;
+    for (let i = 2; S.presets.some(p => p.name === out); i++) out = `${name} ${i}`;
+    return out;
+}
+
+function addPreset(name, from) {
+    const p = { id: ctx().uuidv4(), name, prompts: { ...from.prompts } };
+    S.presets.push(p);
+    S.preset = p.id;
+    return p;
 }
 
 function bindPanel() {
@@ -525,19 +539,19 @@ function bindPanel() {
     $('#tt_preset').on('change', function () { S.preset = this.value; save(); showPreset(); });
     root.on('click', '[data-dir]', function () { editDir = this.dataset.dir; showPreset(); });
     $('#tt_prompt').on('input', function () {
-        const p = currentPreset();
-        if (p === BASE_PRESET) return;
+        let p = currentPreset();
+        const copied = p === BASE_PRESET;
+        if (copied) p = addPreset(freeName('내 프리셋'), BASE_PRESET);
         p.prompts[editDir] = this.value;
         save();
+        if (copied) showPreset({ text: false });
     });
     const askName = (title, value) => ctx().callGenericPopup(title, ctx().POPUP_TYPE.INPUT, value, { okButton: '저장', cancelButton: '취소' });
     $('#tt_add').on('click', async () => {
         const from = currentPreset();
-        const name = String(await askName('새 프리셋 이름', from === BASE_PRESET ? '내 프리셋' : `${from.name} 복사본`) || '').trim();
+        const name = String(await askName('새 프리셋 이름', from === BASE_PRESET ? freeName('내 프리셋') : `${from.name} 복사본`) || '').trim();
         if (!name) return;
-        const p = { id: ctx().uuidv4(), name, prompts: { ...from.prompts } };
-        S.presets.push(p);
-        S.preset = p.id;
+        addPreset(name, from);
         save();
         showPreset();
     });

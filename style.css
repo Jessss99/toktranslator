@@ -16,7 +16,6 @@
 #tok_translate .tt-dirs .menu_button { flex: 1; text-align: center; justify-content: center; opacity: 0.6; }
 #tok_translate .tt-dirs .tt-on { opacity: 1; border-color: var(--SmartThemeQuoteColor); }
 #tt_prompt { width: 100%; resize: vertical; line-height: 1.5; }
-#tt_prompt[readonly] { opacity: 0.7; }
 
 .mes .tt-btn { font-size: 0.85em; }
 .mes.tt-has .tt-btn { opacity: 1; color: var(--SmartThemeQuoteColor); }
