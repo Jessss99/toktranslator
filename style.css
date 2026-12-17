@@ -1,0 +1,25 @@
+#tok_translate .inline-drawer-content { font-size: 0.84em; }
+#tok_translate .checkbox_label { margin: 3px 0; align-items: center; }
+#tok_translate .text_pole { margin: 0; font-size: 0.95em; min-width: 0; flex: 1; }
+#tok_translate .tt-row { display: flex; align-items: center; gap: 6px; margin: 5px 0; }
+#tok_translate .tt-l { flex: 0 0 4.6em; opacity: 0.8; }
+#tok_translate .tt-l2 { flex-basis: auto; white-space: nowrap; }
+#tok_translate .tt-l3 { flex-basis: auto; white-space: nowrap; }
+#tok_translate .tt-num { flex: 0 0 4.5em; }
+#tok_translate .tt-hide { display: none; }
+#tok_translate .tt-h { margin: 14px 0 4px; padding-top: 9px; border-top: 1px solid var(--SmartThemeBorderColor); font-weight: 600; }
+#tok_translate .tt-note { opacity: 0.65; font-size: 0.92em; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; }
+#tok_translate .tt-note:empty { display: none; }
+#tok_translate .menu_button { margin: 0; padding: 4px 9px; font-size: 0.95em; width: auto; white-space: nowrap; }
+#tok_translate .tt-i { padding: 6px 7px; font-size: 0.85em; }
+#tok_translate .tt-btns, #tok_translate .tt-dirs { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0; }
+#tok_translate .tt-dirs .menu_button { flex: 1; text-align: center; justify-content: center; opacity: 0.6; }
+#tok_translate .tt-dirs .tt-on { opacity: 1; border-color: var(--SmartThemeQuoteColor); }
+#tt_prompt { width: 100%; resize: vertical; line-height: 1.5; }
+#tt_prompt[readonly] { opacity: 0.7; }
+
+.mes .tt-btn { font-size: 0.85em; }
+.mes.tt-has .tt-btn { opacity: 1; color: var(--SmartThemeQuoteColor); }
+.mes.tt-has.tt-orig .tt-btn { color: inherit; opacity: 0.6; }
+.mes.tt-busy .tt-btn { animation: tt-pulse 1s ease-in-out infinite; }
+@keyframes tt-pulse { 50% { opacity: 0.15; } }

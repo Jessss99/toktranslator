@@ -1,0 +1,12 @@
+{
+    "display_name": "톡 번역",
+    "loading_order": 120,
+    "requires": [],
+    "optional": [],
+    "js": "index.js",
+    "css": "style.css",
+    "author": "Jessss99",
+    "version": "1.0.0",
+    "homePage": "https://github.com/Jessss99/toktranslator",
+    "auto_update": false
+}

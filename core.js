@@ -1,0 +1,165 @@
+// 화면과 상관없는 부분: 언어 판별, 보호 표시, 프롬프트 조립, API 호출
+import { DIRS, DEFAULT_PROMPTS, formatRules } from './prompts.js';
+
+/** 글의 주 언어: 'ko' | 'zh' | 'en' | '' (글자가 없음) */
+export function detectLang(text) {
+    const s = String(text ?? '')
+        .replace(/```[\s\S]*?```/g, ' ')
+        .replace(/<[^>]+>/g, ' ')
+        .replace(/https?:\/\/\S+/g, ' ')
+        .replace(/⟦\d+⟧/g, ' ');
+    const n = (re) => (s.match(re) ?? []).length;
+    // 한글·한자 한 글자는 알파벳 여러 글자만큼의 뜻을 가짐
+    const ko = n(/[가-힣]/g) * 2.5, zh = n(/[\u3400-\u9fff]/g) * 2.5, en = n(/[A-Za-zÀ-ɏ]/g);
+    const top = Math.max(ko, zh, en);
+    if (!top) return '';
+    return top === ko ? 'ko' : top === zh ? 'zh' : 'en';
+}
+
+export function hash(text) {
+    let h = 5381;
+    const s = String(text ?? '').trim();
+    for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) | 0;
+    return `${(h >>> 0).toString(36)}.${s.length}`;
+}
+
+const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+function protectRegex(keepTags) {
+    const parts = [
+        '<!--[\\s\\S]*?-->',
+        '<(?:style|script)\\b[^>]*>[\\s\\S]*?<\\/(?:style|script)>',
+        '!\\[[^\\]]*\\]\\([^)]*\\)',
+    ];
+    for (const tag of keepTags) {
+        const t = esc(tag);
+        parts.push(`<${t}(?=[\\s>])[^>]*>[\\s\\S]*?<\\/${t}>`, `<${t}(?=[\\s/>])[^>]*\\/?>`);
+    }
+    return new RegExp(parts.join('|'), 'gi');
+}
+
+export const parseTags = (str) => String(str ?? '').split(/[,\n]/).map(x => x.trim().replace(/^<|\/?>$/g, '')).filter(Boolean);
+
+/** 번역하면 안 되는 덩어리를 ⟦n⟧ 표시로 바꿔 둠 */
+export function protect(text, keepTags) {
+    const kept = [];
+    const out = text.replace(protectRegex(keepTags), (m) => `⟦${kept.push(m) - 1}⟧`);
+    return { text: out, kept };
+}
+
+export function restore(text, kept) {
+    const used = new Set();
+    let out = text.replace(/⟦\s*(\d+)\s*⟧/g, (m, i) => {
+        if (!(i in kept) || used.has(i)) return '';
+        used.add(i);
+        return kept[i];
+    });
+    // 모델이 표시를 빠뜨렸으면 잃어버리지 않게 끝에 붙임
+    kept.forEach((k, i) => { if (!used.has(String(i))) out += `\n${k}`; });
+    return out;
+}
+
+export function cleanReply(text) {
+    let s = String(text ?? '');
+    s = s.replace(/^\s*<(think|thinking|reasoning)>[\s\S]*?<\/\1>\s*/i, '');
+    s = s.replace(/^\s*<(source|translation)>\s*\n?/i, '').replace(/\n?\s*<\/(source|translation)>\s*$/i, '');
+    return s.trim();
+}
+
+/** 프리셋에 그 방향 칸이 비어 있으면 기본 프롬프트를 씀 */
+export function presetPrompt(preset, dir) {
+    return String(preset?.prompts?.[dir] ?? '').trim() || DEFAULT_PROMPTS[dir];
+}
+
+export function buildMessages({ text, dir, preset, previous, speaker, hasMarks, subst }) {
+    const system = `${subst(presetPrompt(preset, dir))}\n\n${formatRules(DIRS[dir].to, hasMarks)}`;
+    let user = '';
+    if (previous?.length) {
+        user += `<previous>\n${previous.join('\n\n')}\n</previous>\n(위는 말투·호칭·이름 표기를 맞추기 위한 앞 장면이다. 번역하지 않는다.)\n\n`;
+    }
+    if (speaker) user += `글쓴이: ${speaker}\n\n`;
+    user += `<source>\n${text}\n</source>\n\n<source> 안의 글을 ${DIRS[dir].to}로 번역하고 번역문만 출력한다.`;
+    return [{ role: 'system', content: system }, { role: 'user', content: user }];
+}
+
+export function normalizeUrl(url) {
+    let u = String(url ?? '').trim().replace(/\/+$/, '').replace(/\/(chat\/completions|models)$/i, '').replace(/\/+$/, '');
+    if (u && !/^https?:\/\//i.test(u)) u = `https://${u}`;
+    return u;
+}
+
+// 실리 본편의 커스텀 키가 번역용 주소로 새어 나가지 않게, 키가 비어 있어도 항상 덮어씀
+const authHeader = (key) => JSON.stringify({ Authorization: `Bearer ${String(key ?? '').trim()}` });
+
+function errorText(raw, status) {
+    let msg = '';
+    try {
+        const j = typeof raw === 'string' ? JSON.parse(raw) : raw;
+        const e = Array.isArray(j) ? j[0]?.error : j?.error;
+        msg = typeof e === 'string' ? e : e?.message ?? j?.message ?? j?.detail ?? '';
+        if (msg && typeof msg !== 'string') msg = JSON.stringify(msg);
+    } catch { msg = String(raw ?? '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim(); }
+    msg = String(msg || '이유를 알려 주지 않았어요').slice(0, 300);
+    return status && status !== 200 ? `${msg} (${status})` : msg;
+}
+
+const partText = (c) => Array.isArray(c) ? c.map(p => p?.text ?? '').join('') : (c ?? '');
+
+/** 실리 서버를 거쳐 OpenAI 호환 API를 부름 → { text, finish } */
+export async function callApi({ api, messages, headers, signal }) {
+    const body = {
+        chat_completion_source: 'custom',
+        custom_url: normalizeUrl(api.url),
+        custom_include_headers: authHeader(api.key),
+        model: api.model,
+        messages,
+        stream: !!api.stream,
+    };
+    if (api.temperature !== '' && Number.isFinite(Number(api.temperature))) body.temperature = Number(api.temperature);
+    if (Number(api.maxTokens) > 0) body.max_tokens = Number(api.maxTokens);
+
+    const res = await fetch('/api/backends/chat-completions/generate', {
+        method: 'POST', headers, body: JSON.stringify(body), signal, cache: 'no-cache',
+    });
+    const raw = await res.text();
+    if (!res.ok) throw new Error(errorText(raw, res.status));
+    return parseReply(raw);
+}
+
+export function parseReply(raw) {
+    const trimmed = raw.trim();
+    if (/^[[{]/.test(trimmed)) {
+        let j;
+        try { j = JSON.parse(trimmed); } catch { throw new Error('답을 읽을 수 없어요. API 주소를 확인해 주세요'); }
+        if (Array.isArray(j) || j.error) throw new Error(errorText(j));
+        const c = j.choices?.[0];
+        return { text: partText(c?.message?.content) || c?.text || '', finish: c?.finish_reason ?? '' };
+    }
+    if (!/^(data|event|id|retry)?:/m.test(trimmed)) throw new Error('답을 읽을 수 없어요. API 주소를 확인해 주세요');
+    let text = '', finish = '';
+    for (const line of trimmed.split(/\r?\n/)) {
+        if (!line.startsWith('data:')) continue;
+        const data = line.slice(5).trim();
+        if (!data || data === '[DONE]') continue;
+        let j;
+        try { j = JSON.parse(data); } catch { continue; }
+        if (j.error) throw new Error(errorText(j));
+        const c = j.choices?.[0];
+        if (!c) continue;
+        text += partText(c.delta?.content ?? c.message?.content) || c.text || '';
+        if (c.finish_reason) finish = c.finish_reason;
+    }
+    return { text, finish };
+}
+
+export async function fetchModels({ api, headers }) {
+    const res = await fetch('/api/backends/chat-completions/status', {
+        method: 'POST', headers, cache: 'no-cache',
+        body: JSON.stringify({ chat_completion_source: 'custom', custom_url: normalizeUrl(api.url), custom_include_headers: authHeader(api.key) }),
+    });
+    const j = await res.json().catch(() => ({}));
+    const list = Array.isArray(j?.data) ? j.data : Array.isArray(j) ? j : [];
+    const ids = list.map(m => m?.id ?? m?.name ?? m).filter(x => typeof x === 'string').sort();
+    if (!ids.length) throw new Error('모델 목록을 못 받았어요. 주소와 키를 확인하거나 모델 이름을 직접 적어 주세요');
+    return ids;
+}
