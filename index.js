@@ -1,8 +1,8 @@
 // 톡 번역 — 실리태번 번역 확장
 import { DIRS, DEFAULT_PROMPTS } from './prompts.js';
-import { detectLang, hash, parseTags, protect, restore, cleanReply, formatNotes, unformatNotes, buildMessages, normalizeUrl, callApi, fetchModels } from './core.js';
+import { detectLang, hash, parseTags, protect, restore, missingMarks, cleanReply, formatNotes, unformatNotes, buildMessages, normalizeUrl, callApi, fetchModels } from './core.js';
 
-const VERSION = '1.3.1';
+const VERSION = '1.3.2';
 const KEY = 'tok_translate';
 const X = 'tokTr'; // message.extra 안에 번역을 두는 자리: { h: 본문 해시, t: 다른 언어판, d: 방향, v: 'o'면 원문 보는 중 }
 const FN = 'tokFn'; // 본편 답장의 역주만 바꿔 둔 표시 (본문 해시)
@@ -180,8 +180,19 @@ async function translateText(text, dir, { before = ctx().chat.length, speaker = 
         previous: previousLines(before, DIRS[dir].target),
         subst: (s) => c.substituteParams(s),
     });
-    const { text: reply, finish } = await callApi({ api: S.api, messages, headers: c.getRequestHeaders(), signal });
-    const out = cleanReply(reply);
+    let { text: reply, finish } = await callApi({ api: S.api, messages, headers: c.getRequestHeaders(), signal });
+    let out = cleanReply(reply);
+    // 서식 표시를 빠뜨렸으면 한 번 다시 부탁함
+    const lost = out ? missingMarks(out, kept) : [];
+    if (lost.length) {
+        const again = await callApi({
+            api: S.api, headers: c.getRequestHeaders(), signal,
+            messages: [...messages, { role: 'assistant', content: reply },
+                { role: 'user', content: `${lost.map((i) => `⟦${i}⟧`).join(' ')} 표시가 빠졌다. 원문의 ⟦0⟧부터 ⟦${kept.length - 1}⟧까지 모든 표시를 원문과 같은 순서로 넣어서, 번역문 전체를 다시 출력한다. 번역문만 출력한다.` }],
+        }).catch(() => null);
+        const out2 = cleanReply(again?.text);
+        if (out2 && missingMarks(out2, kept).length < lost.length) { out = out2; finish = again.finish; }
+    }
     if (!out) throw new Error(/content_filter|safety/i.test(finish) ? 'API가 내용 때문에 답을 막았어요' : finish === 'length' ? '최대 토큰이 모자라 답이 비었어요. 숫자를 올리거나 비워 주세요' : 'API가 빈 답을 보냈어요');
     if (finish === 'length') toast('warning', '번역이 중간에 잘렸어요. 설정에서 최대 토큰을 올려 주세요.');
     return restore(formatNotes(out, notes), kept);

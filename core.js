@@ -35,6 +35,8 @@ function protectRegex(keepTags) {
         const t = esc(tag);
         parts.push(`<${t}(?=[\\s>])[^>]*>[\\s\\S]*?<\\/${t}>`, `<${t}(?=[\\s/>])[^>]*\\/?>`);
     }
+    // 코드 블록은 통째로, 나머지 HTML 태그는 태그만(안의 글은 번역). 모델이 태그를 못 건드리게
+    parts.push('```[\\s\\S]*?```', '<\\/?[A-Za-z][\\w:.-]*(?:\\s(?:[^<>"\']|"[^"]*"|\'[^\']*\')*)?\\/?>');
     return new RegExp(parts.join('|'), 'gi');
 }
 
@@ -43,20 +45,42 @@ export const parseTags = (str) => String(str ?? '').split(/[,\n]/).map(x => x.tr
 /** 번역하면 안 되는 덩어리를 ⟦n⟧ 표시로 바꿔 둠 */
 export function protect(text, keepTags) {
     const kept = [];
-    const out = text.replace(protectRegex(keepTags), (m) => `⟦${kept.push(m) - 1}⟧`);
+    const raw = [];
+    let out = text.replace(protectRegex(keepTags), (m) => `⟦${raw.push(m) - 1}⟧`);
+    // 공백만 사이에 둔 연속 표시는 하나로 합침 (표시가 적을수록 모델이 덜 틀림)
+    out = out.replace(/⟦\d+⟧(?:[ \t]*\n?[ \t]*⟦\d+⟧)*/g, (run) => {
+        const merged = run.replace(/⟦(\d+)⟧/g, (_, i) => raw[i]);
+        return `⟦${kept.push(merged) - 1}⟧`;
+    });
     return { text: out, kept };
 }
 
+/** 번역문에서 빠진 표시 번호들 */
+export function missingMarks(text, kept) {
+    const seen = new Set([...text.matchAll(/⟦\s*(\d+)\s*⟧/g)].map((m) => Number(m[1])));
+    return kept.map((_, i) => i).filter((i) => !seen.has(i));
+}
+
 export function restore(text, kept) {
-    const used = new Set();
-    let out = text.replace(/⟦\s*(\d+)\s*⟧/g, (m, i) => {
-        if (!(i in kept) || used.has(i)) return '';
-        used.add(i);
-        return kept[i];
+    const present = new Set();
+    for (const m of text.matchAll(/⟦\s*(\d+)\s*⟧/g)) if (Number(m[1]) < kept.length) present.add(Number(m[1]));
+    // 빠진 표시는 바로 앞 번호 표시 뒤에 붙여서, 태그 순서가 원문과 같게 (HTML이 안 깨지게)
+    const emit = kept.map((k, i) => (present.has(i) ? k : ''));
+    let lead = '';
+    kept.forEach((k, i) => {
+        if (present.has(i)) return;
+        let j = i - 1;
+        while (j >= 0 && !present.has(j)) j--;
+        if (j < 0) lead += k; else emit[j] += k;
     });
-    // 모델이 표시를 빠뜨렸으면 잃어버리지 않게 끝에 붙임
-    kept.forEach((k, i) => { if (!used.has(String(i))) out += `\n${k}`; });
-    return out;
+    const used = new Set();
+    const out = text.replace(/⟦\s*(\d+)\s*⟧/g, (m, i) => {
+        i = Number(i);
+        if (!(i < kept.length) || used.has(i)) return '';
+        used.add(i);
+        return emit[i];
+    });
+    return lead + out;
 }
 
 export function cleanReply(text) {
