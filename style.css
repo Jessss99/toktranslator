@@ -32,3 +32,9 @@
 .mes_text small.custom-tt-fn.tt-on-note::before { opacity: 1; color: var(--SmartThemeQuoteColor); }
 .tt-host { position: relative; overflow: visible !important; }
 .tt-pop { position: absolute; z-index: 5; box-sizing: border-box; display: grid; grid-template-columns: auto 1fr; column-gap: 5px; align-content: center; padding: 5px 0; font-size: calc(var(--mainFontSize) * 0.75); line-height: 1.45; color: var(--SmartThemeBodyColor); border-top: 1px solid var(--SmartThemeBodyColor); border-bottom: 1px solid var(--SmartThemeBorderColor); word-break: keep-all; overflow-wrap: anywhere; }
+
+/* 테마가 메시지 안 모든 글자에 자간·행간을 !important로 걸어도, 숨겨 둔 역주 글자가 자리를 차지하지 않게 */
+body #chat .mes .mes_text small.custom-tt-fn { font-size: 0 !important; letter-spacing: 0 !important; word-spacing: 0 !important; line-height: 0 !important; padding: 0 !important; margin: 0 !important; }
+body #chat .mes .mes_text small.custom-tt-fn::before { letter-spacing: 0 !important; line-height: 0 !important; }
+/* 역주가 달린 단어: 눌러도 역주가 떠요. 아주 옅은 점선으로만 표시 */
+.mes_text .tt-fw { cursor: pointer; text-decoration: underline dotted; text-decoration-color: rgba(128,128,128,.45); text-decoration-color: color-mix(in srgb, currentColor 35%, transparent); text-decoration-thickness: 1px; text-underline-offset: 3px; -webkit-tap-highlight-color: transparent; }

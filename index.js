@@ -2,7 +2,7 @@
 import { DIRS, DEFAULT_PROMPTS } from './prompts.js';
 import { detectLang, hash, parseTags, protect, restore, cleanReply, formatNotes, unformatNotes, buildMessages, normalizeUrl, callApi, fetchModels } from './core.js';
 
-const VERSION = '1.3.0';
+const VERSION = '1.3.1';
 const KEY = 'tok_translate';
 const X = 'tokTr'; // message.extra 안에 번역을 두는 자리: { h: 본문 해시, t: 다른 언어판, d: 방향, v: 'o'면 원문 보는 중 }
 const FN = 'tokFn'; // 본편 답장의 역주만 바꿔 둔 표시 (본문 해시)
@@ -108,6 +108,7 @@ function render(id) {
     if (!el || !m) return;
     if (el.querySelector('.tt-pop')) closeNote();
     if (!el.querySelector('#curEditTextarea')) ctx().updateMessageBlock(id, m);
+    wrapNoteWords(el);
     paint(id);
 }
 
@@ -439,7 +440,8 @@ function openNote(mark) {
 }
 
 function onTap(e) {
-    const mark = e.target.closest?.('#chat .mes_text .custom-tt-fn');
+    const word = e.target.closest?.('#chat .mes_text .tt-fw');
+    const mark = e.target.closest?.('#chat .mes_text .custom-tt-fn') ?? (word?.nextElementSibling?.classList.contains('custom-tt-fn') ? word.nextElementSibling : null);
     const wasOpen = mark?.classList.contains('tt-on-note');
     const closed = closeNote();
     if (mark) { if (!wasOpen) openNote(mark); return; }
@@ -482,7 +484,24 @@ const pendingSwipe = (id) => {
 };
 
 /** 화면에 역주 글이 그대로 보이면 바꿈. 다른 확장이 나중에 넣은 번역도 잡으려고 화면을 지켜봄 */
+/** 역주가 달린 단어(번호 바로 앞 낱말)도 누를 수 있게 감쌈 */
+function wrapNoteWords(root = document) {
+    root.querySelectorAll('#chat .mes_text .custom-tt-fn').forEach((mark) => {
+        if (mark.previousSibling?.nodeType === 1 && mark.previousSibling.classList.contains('tt-fw')) return;
+        const prev = mark.previousSibling;
+        if (prev?.nodeType !== 3) return;
+        const m = prev.data.match(/[\p{L}\p{N}]+$/u);
+        if (!m) return;
+        const tail = prev.splitText(prev.data.length - m[0].length);
+        const span = document.createElement('span');
+        span.className = 'tt-fw';
+        mark.before(span);
+        span.append(tail);
+    });
+}
+
 function sweepNotes() {
+    wrapNoteWords();
     const { chat } = ctx();
     const busy = !!document.body.dataset.generating;
     document.querySelectorAll('#chat .mes[mesid]').forEach((el) => {
